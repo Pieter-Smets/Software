@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Lunar Settlement Suitability</title>
+    <title>Lunar Settlement Suitability GIS</title>
     <style>
         body { font-family: Arial, sans-serif; background-color: #1a1a2e; color: #fff; display: flex; padding: 20px; margin: 0; height: 95vh; }
         .sidebar { width: 300px; padding: 20px; background-color: #16213e; border-radius: 10px; margin-right: 20px; height: fit-content; }
@@ -12,14 +12,21 @@
         button.action-btn { background-color: #e94560; color: white; border: none; padding: 12px; width: 100%; cursor: pointer; font-weight: bold; border-radius: 5px; font-size: 14px; }
         button.action-btn:hover { background-color: #ff5775; }
         
-        img { max-height: 70vh; max-width: 100%; border-radius: 5px; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); }
+        img { max-height: 65vh; max-width: 100%; border-radius: 5px; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); }
         #status-text { font-size: 16px; color: #8a99ad; font-weight: bold; }
 
-        /* Toggle Button Styles */
+        /* Map Toggle Controls */
         .toggle-container { margin-top: 20px; display: none; background: #16213e; border-radius: 8px; padding: 5px; }
         .toggle-btn { background: transparent; border: none; color: #8a99ad; padding: 10px 20px; cursor: pointer; font-weight: bold; border-radius: 5px; transition: 0.3s; }
         .toggle-btn.active { background: #0f3460; color: white; box-shadow: 0px 2px 5px rgba(0,0,0,0.3); }
         .toggle-btn:hover:not(.active) { color: white; }
+
+        /* Global Telemetry Status Box */
+        .comm-badge { display: none; background: #16213e; padding: 12px 25px; border-radius: 30px; margin-bottom: 15px; font-weight: bold; align-items: center; border: 1px solid #233154; }
+        .indicator-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-right: 12px; }
+        .status-good { background-color: #00ff88; box-shadow: 0 0 8px #00ff88; }
+        .status-warn { background-color: #ffcc00; box-shadow: 0 0 8px #ffcc00; }
+        .status-bad { background-color: #ff3366; box-shadow: 0 0 8px #ff3366; }
     </style>
 </head>
 <body>
@@ -34,21 +41,26 @@
         <input type="number" id="lon" value="23.4" step="0.1">
         
         <label>Scan Scale Width (km):</label>
-        <input type="number" id="scale" value="100">
+        <input type="number" id="scale" value="150">
 
         <hr style="border: 1px solid #0f3460; margin: 20px 0;">
 
-        <h3>Base Criteria Optimization</h3>
+        <h3>Topographic Weights</h3>
         <label>Flat Terrain Weight (Landing Safety):</label>
-        <input type="range" id="w_flat" min="0" max="1" step="0.1" value="0.7">
+        <input type="range" id="w_flat" min="0" max="1" step="0.1" value="0.5">
 
         <label>High Elevation Weight (Solar Exposure):</label>
-        <input type="range" id="w_elev" min="0" max="1" step="0.1" value="0.3">
+        <input type="range" id="w_elev" min="0" max="1" step="0.1" value="0.5">
 
         <button class="action-btn" onclick="generateHeatmap()">Scan Surface Terrain</button>
     </div>
 
     <div class="map-view">
+        <div class="comm-badge" id="comm-badge">
+            <span class="indicator-dot" id="comm-dot"></span>
+            Earth Link: <span id="comm-text" style="margin-left: 5px; color: #8a99ad;">Checking...</span>
+        </div>
+
         <p id="status-text">Adjust baseline criteria weights and select "Scan Surface Terrain" to begin raster calculations.</p>
         <img id="map-display" src="" style="display: none;">
         
@@ -59,11 +71,7 @@
     </div>
 
     <script>
-        // Store the image data in memory so we don't have to fetch it twice
-        let memoryImages = {
-            original: '',
-            heatmap: ''
-        };
+        let memoryImages = { original: '', heatmap: '' };
 
         function generateHeatmap() {
             const lat = document.getElementById('lat').value;
@@ -75,33 +83,44 @@
             const imgDisplay = document.getElementById('map-display');
             const statusText = document.getElementById('status-text');
             const toggleBar = document.getElementById('toggle-bar');
+            const commBadge = document.getElementById('comm-badge');
             
-            // UI Loading Phase
             imgDisplay.style.display = 'none';
             toggleBar.style.display = 'none';
+            commBadge.style.display = 'none';
             statusText.style.display = 'block';
-            statusText.innerText = "Querying USGS databases and processing spatial matrices... Please wait.";
+            statusText.innerText = "Processing topographic spatial matrices... Please wait.";
 
             const apiUrl = `http://127.0.0.1:5000/calculate-settlement?lat=${lat}&lon=${lon}&scale=${scale}&w_flat=${w_flat}&w_elev=${w_elev}`;
             
             fetch(apiUrl)
                 .then(response => {
-                    if (!response.ok) {
-                        return response.json().then(err => { throw new Error(err.error || "Unknown server error"); });
-                    }
-                    // Expect JSON payload instead of a raw blob
+                    if (!response.ok) return response.json().then(err => { throw new Error(err.error || "Server error"); });
                     return response.json();
                 })
                 .then(data => {
-                    // Save both Base64 strings to our memory variable
                     memoryImages.original = data.original;
                     memoryImages.heatmap = data.heatmap;
-
-                    // Update UI to show successful generation
+                    
                     statusText.style.display = 'none';
                     toggleBar.style.display = 'inline-block';
                     
-                    // Default to showing the heatmap first
+                    // Update the Telemetry Badge Display
+                    const commDot = document.getElementById('comm-dot');
+                    const commText = document.getElementById('comm-text');
+                    
+                    commText.innerText = `${data.comm_status} (${data.comm_percent}%)`;
+                    commDot.className = "indicator-dot"; // reset classes
+                    
+                    if (data.comm_percent > 75) {
+                        commDot.classList.add('status-good');
+                    } else if (data.comm_percent > 0) {
+                        commDot.classList.add('status-warn');
+                    } else {
+                        commDot.classList.add('status-bad');
+                    }
+                    
+                    commBadge.style.display = 'flex';
                     switchView('heatmap');
                     imgDisplay.style.display = 'block';
                 })
@@ -111,7 +130,6 @@
                 });
         }
 
-        // Function to instantly swap the image source and button styling
         function switchView(viewType) {
             const imgDisplay = document.getElementById('map-display');
             const btnHeatmap = document.getElementById('btn-heatmap');
