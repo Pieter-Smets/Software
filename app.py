@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 import requests
 import numpy as np
@@ -6,6 +6,12 @@ from PIL import Image
 import matplotlib.pyplot as plt
 from io import BytesIO
 import base64
+import os
+from flaskwebgui import FlaskUI
+
+# Determine the absolute path to the directory containing this script
+# This ensures PyInstaller can find index.html after bundling
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(__name__)
 CORS(app)
@@ -37,6 +43,12 @@ def fetch_usgs_wms(lat, lon, scale_km):
         
     return Image.open(BytesIO(response.content)).convert('L')
 
+# NEW: Route to serve the frontend interface
+@app.route('/')
+def index():
+    html_path = os.path.join(BASE_DIR, 'index.html')
+    return send_file(html_path)
+
 @app.route('/calculate-settlement', methods=['GET'])
 def calculate_settlement():
     try:
@@ -56,39 +68,22 @@ def calculate_settlement():
 
         deg_span = scale / 30.32
 
-        # 1. Fetch Elevation Data Matrix
         img = fetch_usgs_wms(lat, lon, scale)
         elev_matrix = np.array(img, dtype=float)
         elev_norm = elev_matrix / 255.0
         
-        # 2. Compute Terrain Slope Profile
         gy, gx = np.gradient(elev_matrix)
-        
-        # FIX: Generate the specific latitude value for each horizontal row in the matrix
-        # (WMS images render sequentially from the top latitude boundary down to the bottom)
         lat_rows = np.linspace(lat + deg_span/2, lat - deg_span/2, 600)
-        
-        # Convert latitudes to radians and compute the cosine scale factors
-        cos_lat = np.cos(np.radians(lat_rows))
-        
-        # Clip to 0.01 to prevent a catastrophic Division-by-Zero at exactly 90° North/South
-        cos_lat = np.clip(cos_lat, 0.01, 1.0)
-        
-        # Stretch our 1D row vector into a 2D 600x600 correction matrix layer
+        cos_lat = np.clip(np.cos(np.radians(lat_rows)), 0.01, 1.0)
         cos_matrix = np.tile(cos_lat[:, np.newaxis], (1, 600))
         
-        # Counter-warp the horizontal pixel gradient using our scale grid
         gx_corrected = gx / cos_matrix
-        
-        # Compute absolute physical slope using the corrected horizontal vectors
         slope_matrix = np.sqrt(gx_corrected**2 + gy**2)
         slope_norm = np.clip(slope_matrix / 20.0, 0.0, 1.0)
         flatness_matrix = 1.0 - slope_norm
         
-        # 3. Calculate Topographic Heatmap
         suitability_score = (flatness_matrix * w_flat) + (elev_norm * w_elev)
         
-        # 4. Compute Global Earth Line-of-Sight Visibility
         lon_normalized = (lon + 180) % 360 - 180
         comm_score = max(0.0, float(np.cos(np.radians(lon_normalized))))
         comm_percent = round(comm_score * 100)
@@ -101,12 +96,10 @@ def calculate_settlement():
             comm_percent = 0
             comm_status = "No Signal (Far Side Shadow Zone)"
         
-        # 5. Render Heatmap Generation
         cmap = plt.get_cmap('RdYlGn')
         heatmap_img_array = cmap(suitability_score)
         heatmap_img = Image.fromarray((heatmap_img_array[:, :, :3] * 255).astype(np.uint8))
         
-        # 6. Compress and package into JSON strings
         heatmap_io = BytesIO()
         heatmap_img.save(heatmap_io, format='PNG')
         heatmap_b64 = base64.b64encode(heatmap_io.getvalue()).decode('utf-8')
@@ -126,4 +119,5 @@ def calculate_settlement():
         return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    # NEW: Launch as a desktop application instead of a background server
+    FlaskUI(app=app, server="flask", port=5000, width=1200, height=800).run()
