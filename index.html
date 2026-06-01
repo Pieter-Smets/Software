@@ -6,12 +6,20 @@
         body { font-family: Arial, sans-serif; background-color: #1a1a2e; color: #fff; display: flex; padding: 20px; margin: 0; height: 95vh; }
         .sidebar { width: 300px; padding: 20px; background-color: #16213e; border-radius: 10px; margin-right: 20px; height: fit-content; }
         .map-view { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #0f3460; border-radius: 10px; padding: 20px; position: relative; }
+        
         input[type="range"] { width: 100%; margin: 10px 0 20px 0; }
         input[type="number"] { width: 90%; padding: 8px; margin-bottom: 15px; background: #1a1a2e; color: white; border: 1px solid #0f3460; border-radius: 4px; }
-        button { background-color: #e94560; color: white; border: none; padding: 12px; width: 100%; cursor: pointer; font-weight: bold; border-radius: 5px; font-size: 14px; }
-        button:hover { background-color: #ff5775; }
-        img { max-height: 80vh; max-width: 100%; border-radius: 5px; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); }
+        button.action-btn { background-color: #e94560; color: white; border: none; padding: 12px; width: 100%; cursor: pointer; font-weight: bold; border-radius: 5px; font-size: 14px; }
+        button.action-btn:hover { background-color: #ff5775; }
+        
+        img { max-height: 70vh; max-width: 100%; border-radius: 5px; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); }
         #status-text { font-size: 16px; color: #8a99ad; font-weight: bold; }
+
+        /* Toggle Button Styles */
+        .toggle-container { margin-top: 20px; display: none; background: #16213e; border-radius: 8px; padding: 5px; }
+        .toggle-btn { background: transparent; border: none; color: #8a99ad; padding: 10px 20px; cursor: pointer; font-weight: bold; border-radius: 5px; transition: 0.3s; }
+        .toggle-btn.active { background: #0f3460; color: white; box-shadow: 0px 2px 5px rgba(0,0,0,0.3); }
+        .toggle-btn:hover:not(.active) { color: white; }
     </style>
 </head>
 <body>
@@ -37,15 +45,26 @@
         <label>High Elevation Weight (Solar Exposure):</label>
         <input type="range" id="w_elev" min="0" max="1" step="0.1" value="0.3">
 
-        <button onclick="generateHeatmap()">Scan Surface Terrain</button>
+        <button class="action-btn" onclick="generateHeatmap()">Scan Surface Terrain</button>
     </div>
 
     <div class="map-view">
         <p id="status-text">Adjust baseline criteria weights and select "Scan Surface Terrain" to begin raster calculations.</p>
-        <img id="heatmap" src="" style="display: none;">
+        <img id="map-display" src="" style="display: none;">
+        
+        <div class="toggle-container" id="toggle-bar">
+            <button class="toggle-btn active" id="btn-heatmap" onclick="switchView('heatmap')">Suitability Heatmap</button>
+            <button class="toggle-btn" id="btn-original" onclick="switchView('original')">Original Elevation Map</button>
+        </div>
     </div>
 
     <script>
+        // Store the image data in memory so we don't have to fetch it twice
+        let memoryImages = {
+            original: '',
+            heatmap: ''
+        };
+
         function generateHeatmap() {
             const lat = document.getElementById('lat').value;
             const lon = document.getElementById('lon').value;
@@ -53,36 +72,60 @@
             const w_flat = document.getElementById('w_flat').value;
             const w_elev = document.getElementById('w_elev').value;
 
-            const img = document.getElementById('heatmap');
+            const imgDisplay = document.getElementById('map-display');
             const statusText = document.getElementById('status-text');
+            const toggleBar = document.getElementById('toggle-bar');
             
-            // Show loading phase adjustments
-            img.style.display = 'none';
+            // UI Loading Phase
+            imgDisplay.style.display = 'none';
+            toggleBar.style.display = 'none';
             statusText.style.display = 'block';
             statusText.innerText = "Querying USGS databases and processing spatial matrices... Please wait.";
 
             const apiUrl = `http://127.0.0.1:5000/calculate-settlement?lat=${lat}&lon=${lon}&scale=${scale}&w_flat=${w_flat}&w_elev=${w_elev}`;
             
-            // Use advanced async fetch mapping blocks to isolate issues cleanly
             fetch(apiUrl)
                 .then(response => {
                     if (!response.ok) {
-                        // Extract JSON structured errors directly out of the server crash sequence
                         return response.json().then(err => { throw new Error(err.error || "Unknown server error"); });
                     }
-                    return response.blob();
+                    // Expect JSON payload instead of a raw blob
+                    return response.json();
                 })
-                .then(blob => {
-                    // Map raw file bytes cleanly into a local memory object URL path
-                    const objectURL = URL.createObjectURL(blob);
+                .then(data => {
+                    // Save both Base64 strings to our memory variable
+                    memoryImages.original = data.original;
+                    memoryImages.heatmap = data.heatmap;
+
+                    // Update UI to show successful generation
                     statusText.style.display = 'none';
-                    img.src = objectURL;
-                    img.style.display = 'block';
+                    toggleBar.style.display = 'inline-block';
+                    
+                    // Default to showing the heatmap first
+                    switchView('heatmap');
+                    imgDisplay.style.display = 'block';
                 })
                 .catch(error => {
                     statusText.innerText = "Scan failed.";
-                    alert(`System Error:\n${error.message}\n\nPlease check your Python console stack traces for system diagnostic info.`);
+                    alert(`System Error:\n${error.message}`);
                 });
+        }
+
+        // Function to instantly swap the image source and button styling
+        function switchView(viewType) {
+            const imgDisplay = document.getElementById('map-display');
+            const btnHeatmap = document.getElementById('btn-heatmap');
+            const btnOriginal = document.getElementById('btn-original');
+
+            if (viewType === 'heatmap') {
+                imgDisplay.src = memoryImages.heatmap;
+                btnHeatmap.classList.add('active');
+                btnOriginal.classList.remove('active');
+            } else if (viewType === 'original') {
+                imgDisplay.src = memoryImages.original;
+                btnOriginal.classList.add('active');
+                btnHeatmap.classList.remove('active');
+            }
         }
     </script>
 
