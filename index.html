@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Lunar Settlement Suitability</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #1a1a2e; color: #fff; display: flex; padding: 20px; margin: 0; height: 95vh; }
+        .sidebar { width: 300px; padding: 20px; background-color: #16213e; border-radius: 10px; margin-right: 20px; height: fit-content; }
+        .map-view { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #0f3460; border-radius: 10px; padding: 20px; position: relative; }
+        input[type="range"] { width: 100%; margin: 10px 0 20px 0; }
+        input[type="number"] { width: 90%; padding: 8px; margin-bottom: 15px; background: #1a1a2e; color: white; border: 1px solid #0f3460; border-radius: 4px; }
+        button { background-color: #e94560; color: white; border: none; padding: 12px; width: 100%; cursor: pointer; font-weight: bold; border-radius: 5px; font-size: 14px; }
+        button:hover { background-color: #ff5775; }
+        img { max-height: 80vh; max-width: 100%; border-radius: 5px; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); }
+        #status-text { font-size: 16px; color: #8a99ad; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h2>Mission Planning</h2>
+        <p>Target Center Coordinates:</p>
+        <label>Latitude (-90 to 90):</label>
+        <input type="number" id="lat" value="-0.6" step="0.1">
+        
+        <label>Longitude (-180 to 180):</label>
+        <input type="number" id="lon" value="23.4" step="0.1">
+        
+        <label>Scan Scale Width (km):</label>
+        <input type="number" id="scale" value="100">
+
+        <hr style="border: 1px solid #0f3460; margin: 20px 0;">
+
+        <h3>Base Criteria Optimization</h3>
+        <label>Flat Terrain Weight (Landing Safety):</label>
+        <input type="range" id="w_flat" min="0" max="1" step="0.1" value="0.7">
+
+        <label>High Elevation Weight (Solar Exposure):</label>
+        <input type="range" id="w_elev" min="0" max="1" step="0.1" value="0.3">
+
+        <button onclick="generateHeatmap()">Scan Surface Terrain</button>
+    </div>
+
+    <div class="map-view">
+        <p id="status-text">Adjust baseline criteria weights and select "Scan Surface Terrain" to begin raster calculations.</p>
+        <img id="heatmap" src="" style="display: none;">
+    </div>
+
+    <script>
+        function generateHeatmap() {
+            const lat = document.getElementById('lat').value;
+            const lon = document.getElementById('lon').value;
+            const scale = document.getElementById('scale').value;
+            const w_flat = document.getElementById('w_flat').value;
+            const w_elev = document.getElementById('w_elev').value;
+
+            const img = document.getElementById('heatmap');
+            const statusText = document.getElementById('status-text');
+            
+            // Show loading phase adjustments
+            img.style.display = 'none';
+            statusText.style.display = 'block';
+            statusText.innerText = "Querying USGS databases and processing spatial matrices... Please wait.";
+
+            const apiUrl = `http://127.0.0.1:5000/calculate-settlement?lat=${lat}&lon=${lon}&scale=${scale}&w_flat=${w_flat}&w_elev=${w_elev}`;
+            
+            // Use advanced async fetch mapping blocks to isolate issues cleanly
+            fetch(apiUrl)
+                .then(response => {
+                    if (!response.ok) {
+                        // Extract JSON structured errors directly out of the server crash sequence
+                        return response.json().then(err => { throw new Error(err.error || "Unknown server error"); });
+                    }
+                    return response.blob();
+                })
+                .then(blob => {
+                    // Map raw file bytes cleanly into a local memory object URL path
+                    const objectURL = URL.createObjectURL(blob);
+                    statusText.style.display = 'none';
+                    img.src = objectURL;
+                    img.style.display = 'block';
+                })
+                .catch(error => {
+                    statusText.innerText = "Scan failed.";
+                    alert(`System Error:\n${error.message}\n\nPlease check your Python console stack traces for system diagnostic info.`);
+                });
+        }
+    </script>
+
+</body>
+</html>
