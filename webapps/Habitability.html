@@ -91,7 +91,7 @@
             statusText.style.display = 'block';
             statusText.innerText = "Processing topographic spatial matrices... Please wait.";
 
-            const apiUrl = `http://127.0.0.1:5000/calculate-settlement?lat=${lat}&lon=${lon}&scale=${scale}&w_flat=${w_flat}&w_elev=${w_elev}`;
+            const apiUrl = `/calculate-settlement?lat=${lat}&lon=${lon}&scale=${scale}&w_flat=${w_flat}&w_elev=${w_elev}`;
             
             fetch(apiUrl)
                 .then(response => {
